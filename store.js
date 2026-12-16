@@ -4,6 +4,7 @@
 // sort correctly as text and the first 10 characters are the date.
 
 const { DatabaseSync } = require("node:sqlite");
+const { openTracks } = require("./trackdata");
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -242,6 +243,20 @@ function openStore(file) {
     };
   }
 
+  const tracks = openTracks(db, toDate);
+
+  // Like counts, walks are only saved for approved cameras.
+  function saveWalks(mac, frames) {
+    const id = normaliseMac(mac);
+    if (!id || !findCamera.get(id)) return false;
+    tracks.save(id, frames);
+    return true;
+  }
+
+  function walks({ camera, date, now = new Date() }) {
+    return tracks.walksOn(normaliseMac(camera) ?? "", date || toDate(now));
+  }
+
   // Occupancy starts at zero each day and is never allowed to go below it.
   function summariseDay(rows, date, endSecond) {
     const hours = Array.from({ length: 24 }, () => ({ entered: 0, exited: 0 }));
@@ -395,7 +410,7 @@ function openStore(file) {
     };
   }
 
-  return { db, record, sensorReport, saveCamera, removeCamera, cameras, dashboard };
+  return { db, record, saveWalks, walks, sensorReport, saveCamera, removeCamera, cameras, dashboard };
 }
 
 // Invented traffic for trying the dashboard out. Only used with --sample.
@@ -418,6 +433,26 @@ function addSampleData(store, now = new Date()) {
   }
   store.sensorReport({ mac: "02:00:00:00:00:04", hostname: "Cam-SAMPLE" }, [], now);
   store.db.exec("COMMIT");
+  for (const camera of sample) addSampleWalks(store, camera.mac, now, random);
+}
+
+// Invented walks across the view, two days' worth.
+function addSampleWalks(store, mac, now, random) {
+  for (const back of [1, 0]) {
+    const frames = [];
+    const start = now.getTime() - back * 86400000 - 3 * 3600000;
+    for (let n = 0; n < 60; n++) {
+      const rightwards = random() < 0.65;
+      const offset = (random() - 0.5) * 50;
+      for (let step = 0; step <= 20; step++) {
+        const along = rightwards ? step / 20 : 1 - step / 20;
+        const x = Math.round(-180 + 350 * along);
+        const y = Math.round(-60 + 130 * along + offset + Math.sin(along * 3) * 20);
+        frames.push({ time: start + n * 60000 + step * 150, people: [{ id: n, x, y }] });
+      }
+    }
+    store.saveWalks(mac, frames);
+  }
 }
 
 function fillCamera(store, { mac, scale }, now, shape, random) {

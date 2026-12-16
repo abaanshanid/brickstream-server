@@ -57,6 +57,22 @@
       <div id="trend"></div>
     </section>
 
+    <section class="card">
+      <div class="card-head">
+        <h2>Movement under the camera</h2>
+        <div class="filters">
+          <label id="map-camera-label">Camera <select id="map-camera"></select></label>
+          <div class="tabs" id="map-tabs">
+            <button data-map="heat" aria-pressed="true">Heat map</button>
+            <button data-map="paths" aria-pressed="false">Paths</button>
+            <button data-map="direction" aria-pressed="false">Direction</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted" id="map-note"></p>
+      <canvas id="map" width="840" height="520" role="img"></canvas>
+    </section>
+
     <div class="pair">
       <section class="card">
         <h2>Busiest hours</h2>
@@ -72,6 +88,7 @@
   </main>
 
   <div id="tooltip" role="tooltip" hidden></div>
+  <script src="map.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>

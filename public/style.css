@@ -121,3 +121,5 @@ a.button {
 a.button:hover { background: #18549d; }
 .empty { text-align: center; padding: 40px 16px; margin-top: 12px; }
 .empty h2 { font-size: 20px; }
+
+#map { display: block; width: 100%; max-width: 840px; height: auto; border-radius: 6px; background: #121212; }

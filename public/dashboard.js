@@ -201,6 +201,7 @@ function render() {
 
   renderBusyness();
   renderTrend();
+  updateMap(data);
 
   const note = `Average entries over ${data.daysOfData} day(s) with data`;
   $("hours-note").textContent = note;

@@ -3,6 +3,7 @@ const express = require("express");
 const { XMLParser } = require("fast-xml-parser");
 
 const { openStore, addSampleData, InputError } = require("./store");
+const { parseUpload } = require("./trackdata");
 
 const PORT = process.env.PORT || 5000;
 
@@ -32,7 +33,7 @@ const parser = new XMLParser({
 app.use((req, res, next) => {
   const size = Number(req.headers["content-length"] || 0);
 
-  if (size > 10 * 1024) {
+  if (size > 10 * 1024 && req.path !== "/track-data") {
     console.log("Large request:", {
       from: req.socket.remoteAddress,
       method: req.method,
@@ -82,6 +83,32 @@ app.post("/sensor-data", (req, res) => {
     console.error(err);
     res.status(400).send("Invalid data");
   }
+});
+
+// The camera's Track Data: where people walked under it. Anything but a 200
+// makes the camera send the same data again.
+app.post("/track-data", (req, res) => {
+  try {
+    const { mac, frames } = parseUpload(req.body, req.headers["content-type"]);
+    if (!SAMPLE) store.saveWalks(mac, frames);
+    res.status(200).send("OK");
+  } catch (err) {
+    console.error(err);
+    res.status(400).send("Invalid data");
+  }
+});
+
+app.get("/api/walks", (req, res) => {
+  const date = String(req.query.date || "");
+
+  res.set("Cache-Control", "no-store");
+  res.json({
+    walks: store.walks({
+      camera: req.query.camera,
+      date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+      now: SAMPLE ? sampleNow() : new Date(),
+    }),
+  });
 });
 
 app.get("/api/dashboard", (req, res) => {
