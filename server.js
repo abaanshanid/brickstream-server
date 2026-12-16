@@ -8,7 +8,10 @@ const parser = new XMLParser({
   attributeNamePrefix: "",
 });
 
-app.use(express.raw({ type: () => true }));
+app.use(express.raw({
+    type: () => true,
+    limit: "10mb"
+}));
 
 app.post("/sensor-data", (req, res) => {
   try {
