@@ -12,7 +12,7 @@
     <div class="filters">
       <label>Date <input type="date" id="date"></label>
       <label>Show <select id="scope"></select></label>
-      <a href="cameras.html">Manage cameras</a>
+      <a class="button" href="cameras.html">Manage cameras</a>
     </div>
   </header>
 
@@ -21,7 +21,13 @@
   <p id="partial" class="banner" hidden>This is one entrance of several, so occupancy and busyness are only shown for the whole site.</p>
   <p id="status" class="muted" role="status">Loading…</p>
 
-  <main>
+  <section id="empty" class="card empty" hidden>
+    <h2>Add your first camera</h2>
+    <p id="empty-text" class="muted"></p>
+    <p><a class="button" href="cameras.html">Add a camera</a></p>
+  </section>
+
+  <main hidden>
     <section class="tiles">
       <div class="card tile"><h2>Entries</h2><strong id="entered">–</strong><span id="compare" class="muted"></span></div>
       <div class="card tile"><h2>Exits</h2><strong id="exited">–</strong></div>

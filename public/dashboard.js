@@ -158,11 +158,24 @@ function render() {
   const { day } = data;
 
   $("banner").hidden = !data.sample;
+
+  // With no cameras there is nothing to chart, so ask for one instead.
+  const empty = data.cameras.length === 0;
+  $("empty").hidden = !empty;
+  document.querySelector("main").hidden = empty;
+  for (const id of ["date", "scope"]) $(id).closest("label").hidden = empty;
+  $("status").hidden = empty;
+  if (empty) {
+    $("pending").hidden = true;
+    $("partial").hidden = true;
+    $("empty-text").textContent = data.pendingCount
+      ? `${data.pendingCount} camera(s) have sent data and are waiting. Register one to start counting.`
+      : "No stores or cameras are set up yet. Add a camera and its store to see visitor counts here.";
+    return;
+  }
   $("status").textContent = data.lastReport
     ? `${data.sample ? "Last sample report" : "Last report from the sensor"}: ${data.lastReport.replace("T", " ")}`
-    : data.site
-      ? "No counts saved yet for this selection."
-      : "No cameras registered yet. Use Manage cameras to add one.";
+    : "No counts saved yet for this selection.";
 
   $("entered").textContent = day.entered.toLocaleString();
   $("exited").textContent = day.exited.toLocaleString();
