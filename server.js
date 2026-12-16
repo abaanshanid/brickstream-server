@@ -1,5 +1,23 @@
+const path = require("path");
 const express = require("express");
 const { XMLParser } = require("fast-xml-parser");
+
+const { openStore, addSampleData } = require("./store");
+
+const PORT = process.env.PORT || 5000;
+
+// --sample shows invented data from a temporary database, kept apart from
+// the real counts in data.db.
+const SAMPLE = process.argv.includes("--sample");
+const store = openStore(SAMPLE ? ":memory:" : path.join(__dirname, "data.db"));
+
+// So there is something to see at night, sample mode is never earlier than 18:00.
+function sampleNow() {
+  const now = new Date();
+  if (now.getHours() < 18) now.setHours(18, 0, 0, 0);
+  return now;
+}
+if (SAMPLE) addSampleData(store, sampleNow());
 
 const app = express();
 
@@ -51,6 +69,8 @@ app.post("/sensor-data", (req, res) => {
         };
 
         console.log(result);
+
+        if (!SAMPLE) store.record(result);
       }
     }
 
@@ -61,10 +81,41 @@ app.post("/sensor-data", (req, res) => {
   }
 });
 
+app.get("/api/dashboard", (req, res) => {
+  const date = String(req.query.date || "");
+
+  res.set("Cache-Control", "no-store");
+  res.json({
+    sample: SAMPLE,
+    ...store.dashboard({
+      date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+      zone: req.query.zone,
+      now: SAMPLE ? sampleNow() : new Date(),
+    }),
+  });
+});
+
+app.use(express.static(path.join(__dirname, "public")));
+
+// The sensor only draws the map while a viewer is registered with it, as its
+// own dashboard does. Reusing one id keeps this server a single viewer.
+const VIEWER_ID = Date.now();
+
+async function registerMapViewer() {
+  const response = await fetch(
+    "http://192.168.1.7/restapi/videoStream/Register" +
+      `?imageFilename=trafficMapImage.jpg&uuid=${VIEWER_ID}&plink=false`,
+    { signal: AbortSignal.timeout(5000) },
+  );
+  await response.arrayBuffer();
+}
+
 app.get("/traffic-map", async (req, res) => {
   try {
+    await registerMapViewer();
+
     const response = await fetch(
-      `http://192.168.1.7/startStopTrafficMapImage.jpg?bust=${Date.now()}`,
+      `http://192.168.1.7/trafficMapImage.jpg?bust=${Date.now()}`,
       { signal: AbortSignal.timeout(5000) },
     );
 
@@ -83,6 +134,8 @@ app.get("/traffic-map", async (req, res) => {
   }
 });
 
-app.listen(5000, "0.0.0.0", () => {
-  console.log("Server running on port 5000");
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server running on port ${PORT}`);
+  console.log(`Dashboard: http://localhost:${PORT}`);
+  if (SAMPLE) console.log("SAMPLE DATA mode: sensor reports are not saved");
 });

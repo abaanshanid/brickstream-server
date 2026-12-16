@@ -1,0 +1,280 @@
+// Stores sensor reports in SQLite and turns them into dashboard figures.
+//
+// Timestamps are the sensor's local time as "YYYY-MM-DDTHH:mm:ss", so they
+// sort correctly as text and the first 10 characters are the date.
+
+const { DatabaseSync } = require("node:sqlite");
+
+const pad = (n) => String(n).padStart(2, "0");
+
+const toDate = (d) =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const toStamp = (d) =>
+  `${toDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+
+// Calendar arithmetic is done in UTC so daylight saving never shifts a date.
+const parseDate = (s) => new Date(`${s}T00:00:00Z`);
+
+function addDays(date, n) {
+  const d = parseDate(date);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+const weekday = (date) => parseDate(date).getUTCDay(); // 0 = Sunday
+
+const seconds = (stamp) =>
+  Number(stamp.slice(11, 13)) * 3600 +
+  Number(stamp.slice(14, 16)) * 60 +
+  Number(stamp.slice(17, 19));
+
+function openStore(file) {
+  const db = new DatabaseSync(file);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY,
+      ts TEXT NOT NULL,
+      sensor TEXT NOT NULL,
+      zone TEXT NOT NULL,
+      total_enters INTEGER NOT NULL,
+      total_exits INTEGER NOT NULL,
+      entered INTEGER NOT NULL,
+      exited INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS reports_zone ON reports (sensor, zone, id);
+  `);
+
+  const lastReport = db.prepare(
+    "SELECT * FROM reports WHERE sensor = ? AND zone = ? ORDER BY id DESC LIMIT 1",
+  );
+  const insert = db.prepare(`
+    INSERT INTO reports
+      (ts, sensor, zone, total_enters, total_exits, entered, exited)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  // The sensor sends running totals, so store the change since the last report.
+  function record({ timestamp, sensor, zone, enters, exits }) {
+    if (!timestamp || !Number.isFinite(enters) || !Number.isFinite(exits)) {
+      throw new Error("Report is missing a timestamp or counts");
+    }
+
+    const last = lastReport.get(String(sensor), String(zone));
+    let entered = 0; // the first report is only a starting point
+    let exited = 0;
+
+    if (last) {
+      // A late copy of an old report must not look like a counter reset.
+      const stale =
+        timestamp < last.ts &&
+        enters <= last.total_enters &&
+        exits <= last.total_exits;
+      if (stale) return;
+
+      // A total that went down means the sensor's counter was reset.
+      entered = enters >= last.total_enters ? enters - last.total_enters : enters;
+      exited = exits >= last.total_exits ? exits - last.total_exits : exits;
+    }
+
+    insert.run(
+      timestamp,
+      String(sensor),
+      String(zone),
+      enters,
+      exits,
+      entered,
+      exited,
+    );
+  }
+
+  // Occupancy starts at zero each day and is never allowed to go below it.
+  function summariseDay(rows, date, endSecond) {
+    const hours = Array.from({ length: 24 }, () => ({ entered: 0, exited: 0 }));
+    let inside = 0;
+    let peak = 0;
+    let area = 0; // people x seconds, for a time-weighted average
+    let previous = null;
+    let entered = 0;
+    let exited = 0;
+
+    for (const row of rows) {
+      const at = seconds(row.ts);
+      if (previous !== null) area += inside * Math.max(0, at - previous);
+      previous = previous === null ? at : Math.max(previous, at);
+
+      inside = Math.max(0, inside + row.entered - row.exited);
+      peak = Math.max(peak, inside);
+      entered += row.entered;
+      exited += row.exited;
+
+      const hour = hours[Number(row.ts.slice(11, 13))];
+      hour.entered += row.entered;
+      hour.exited += row.exited;
+    }
+
+    let average = 0;
+    if (rows.length) {
+      const first = seconds(rows[0].ts);
+      const end = Math.max(endSecond ?? previous, previous);
+      area += inside * (end - previous);
+      average = end > first ? area / (end - first) : inside;
+    }
+
+    return { date, entered, exited, inside, peak, average, hours };
+  }
+
+  function dashboard({ date, zone, now = new Date() }) {
+    const zones = db
+      .prepare("SELECT DISTINCT zone FROM reports ORDER BY zone")
+      .all()
+      .map((r) => r.zone);
+    const selected = zones.includes(zone) ? zone : (zones[0] ?? null);
+    const rows = db
+      .prepare("SELECT * FROM reports WHERE zone = ? ORDER BY ts, id")
+      .all(selected ?? "");
+
+    const byDate = new Map();
+    for (const row of rows) {
+      const key = row.ts.slice(0, 10);
+      if (!byDate.has(key)) byDate.set(key, []);
+      byDate.get(key).push(row);
+    }
+
+    const nowStamp = toStamp(now);
+    const today = nowStamp.slice(0, 10);
+    const day = date || today;
+    const isToday = day === today;
+
+    const sumEntered = (list, upTo = 86400) =>
+      list.reduce((n, r) => n + (seconds(r.ts) <= upTo ? r.entered : 0), 0);
+
+    // Compare like with like: for today, only count up to the current time.
+    const compare = (daysBack) => {
+      const other = byDate.get(addDays(day, -daysBack));
+      if (!other) return null;
+      return sumEntered(other, isToday ? seconds(nowStamp) : 86400);
+    };
+
+    const totals = new Map(
+      [...byDate].map(([key, list]) => [key, sumEntered(list)]),
+    );
+
+    // Entries for each period; `days` is how many of its days have any data.
+    const bucket = (label, from, to) => {
+      let entered = 0;
+      let days = 0;
+      for (const [key, total] of totals) {
+        if (key >= from && key <= to) {
+          entered += total;
+          days += 1;
+        }
+      }
+      return { label, entered, days };
+    };
+
+    const daily = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = addDays(day, -i);
+      daily.push(bucket(d, d, d));
+    }
+
+    const weekly = [];
+    const weekStart = addDays(day, -weekday(day)); // weeks start on Sunday
+    for (let i = 11; i >= 0; i--) {
+      const from = addDays(weekStart, -7 * i);
+      weekly.push(bucket(from, from, addDays(from, 6)));
+    }
+
+    const monthly = [];
+    const month = parseDate(`${day.slice(0, 7)}-01`);
+    for (let i = 11; i >= 0; i--) {
+      const m = new Date(month);
+      m.setUTCMonth(m.getUTCMonth() - i);
+      const key = m.toISOString().slice(0, 7);
+      monthly.push(bucket(key, `${key}-01`, `${key}-31`));
+    }
+
+    // Typical pattern, averaged over the days that have data.
+    const hourSums = Array(24).fill(0);
+    const weekdaySums = Array(7).fill(0);
+    const weekdayDays = Array(7).fill(0);
+    for (const [key, list] of byDate) {
+      for (const r of list) hourSums[Number(r.ts.slice(11, 13))] += r.entered;
+      weekdaySums[weekday(key)] += totals.get(key);
+      weekdayDays[weekday(key)] += 1;
+    }
+
+    return {
+      zones,
+      zone: selected,
+      date: day,
+      isToday,
+      lastReport: rows.at(-1)?.ts ?? null,
+      day: summariseDay(
+        byDate.get(day) ?? [],
+        day,
+        isToday ? seconds(nowStamp) : null,
+      ),
+      previousDay: compare(1),
+      previousWeek: compare(7),
+      daily,
+      weekly,
+      monthly,
+      busiestHours: hourSums.map((n) => (byDate.size ? n / byDate.size : 0)),
+      busiestWeekdays: weekdaySums.map((n, i) =>
+        weekdayDays[i] ? n / weekdayDays[i] : 0,
+      ),
+      daysOfData: byDate.size,
+    };
+  }
+
+  return { db, record, dashboard };
+}
+
+// Invented traffic for trying the dashboard out. Only used with --sample.
+function addSampleData(store, now = new Date()) {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const shape = [2, 4, 6, 9, 11, 8, 6, 7, 10, 12, 9, 5, 2]; // 09:00 to 21:00
+  let enters = 0;
+  let exits = 0;
+
+  const add = (at) =>
+    store.record({
+      timestamp: toStamp(at),
+      sensor: "SAMPLE",
+      zone: "House",
+      enters,
+      exits,
+    });
+
+  store.db.exec("BEGIN");
+  for (let back = 75; back >= 0; back--) {
+    const date = new Date(now);
+    date.setDate(date.getDate() - back);
+    const busy = date.getDay() === 5 || date.getDay() === 6 ? 1.5 : 1;
+    let inside = 0;
+
+    for (let minute = 9 * 60; minute < 22 * 60; minute += 5) {
+      const at = new Date(date);
+      at.setHours(0, minute, 0, 0);
+      if (at > now) break;
+
+      const rate = (shape[Math.floor(minute / 60) - 9] / 12) * busy;
+      const arriving = Math.floor(random() * 2.4 * rate);
+      let leaving = 0;
+      for (let i = 0; i < inside; i++) if (random() < 0.16) leaving++;
+      if (minute >= 22 * 60 - 5) leaving = inside + arriving;
+
+      inside += arriving - leaving;
+      enters += arriving;
+      exits += leaving;
+      add(at);
+    }
+  }
+  store.db.exec("COMMIT");
+}
+
+module.exports = { openStore, addSampleData, toStamp };

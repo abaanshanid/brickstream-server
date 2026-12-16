@@ -1,0 +1,251 @@
+const $ = (id) => document.getElementById(id);
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+let data = null;
+let view = "hour";
+
+// Text from the sensor is only ever set with textContent, never as HTML.
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const round = (n) => (Math.round(n * 10) / 10).toLocaleString();
+const shortDate = (s) => `${Number(s.slice(8, 10))} ${MONTHS[Number(s.slice(5, 7)) - 1]}`;
+const hourLabel = (h) => `${String(h).padStart(2, "0")}:00`;
+
+function showTooltip(event, text) {
+  const tip = $("tooltip");
+  const box = event.currentTarget.getBoundingClientRect();
+  tip.textContent = text;
+  tip.hidden = false;
+  tip.style.left = `${Math.max(4, Math.min(box.left, innerWidth - tip.offsetWidth - 4))}px`;
+  tip.style.top = `${Math.max(4, box.top - tip.offsetHeight - 4)}px`;
+}
+
+const hideTooltip = () => ($("tooltip").hidden = true);
+
+// items: [{ label, title, value, text }]. `every` thins out the axis labels.
+function barChart(container, items, every = 1) {
+  // Leave the chart alone when nothing changed, so hovering and the open
+  // table survive the 5 second refresh.
+  const signature = JSON.stringify(items);
+  if (container.dataset.signature === signature) return;
+  container.dataset.signature = signature;
+
+  const wasOpen = container.querySelector("details")?.open;
+  const max = Math.max(1, Math.ceil(Math.max(...items.map((i) => i.value))));
+
+  const axis = el("div", "axis");
+  axis.append(el("span", "", max.toLocaleString()), el("span", "", "0"));
+
+  const bars = el("div", "bars");
+  const labels = el("div", "labels");
+
+  items.forEach((item, i) => {
+    const slot = el("div", "slot");
+    slot.tabIndex = 0;
+    slot.setAttribute("aria-label", `${item.title}: ${item.text}`);
+    for (const type of ["mouseenter", "focus"]) {
+      slot.addEventListener(type, (e) => showTooltip(e, `${item.title}: ${item.text}`));
+    }
+    for (const type of ["mouseleave", "blur"]) slot.addEventListener(type, hideTooltip);
+
+    const bar = el("div", "bar");
+    bar.style.height = `${(item.value / max) * 100}%`;
+    slot.append(bar);
+    bars.append(slot);
+    labels.append(el("span", "", i % every === 0 ? item.label : ""));
+  });
+
+  const plot = el("div", "plot");
+  plot.append(bars, labels);
+  const chart = el("div", "chart");
+  chart.append(axis, plot);
+
+  const details = el("details");
+  details.open = Boolean(wasOpen);
+  const table = el("table");
+  for (const item of items) {
+    const row = el("tr");
+    row.append(el("td", "", item.title), el("td", "", item.text));
+    table.append(row);
+  }
+  details.append(el("summary", "", "Show as table"), table);
+
+  container.replaceChildren(chart, details);
+}
+
+function trendItems() {
+  if (view === "hour") {
+    return data.day.hours.map((h, i) => ({
+      label: String(i).padStart(2, "0"),
+      title: hourLabel(i),
+      value: h.entered,
+      text: `${h.entered} in, ${h.exited} out`,
+    }));
+  }
+
+  return data[{ day: "daily", week: "weekly", month: "monthly" }[view]].map((b) => {
+    const month = view === "month";
+    const label = month ? MONTHS[Number(b.label.slice(5, 7)) - 1] : shortDate(b.label);
+    const title = month
+      ? `${label} ${b.label.slice(0, 4)}`
+      : view === "week" ? `Week of ${label}` : `${WEEKDAYS[new Date(`${b.label}T00:00`).getDay()]} ${label}`;
+    return {
+      label,
+      title,
+      value: b.entered,
+      text: b.days ? `${b.entered.toLocaleString()} entries` : "no data",
+    };
+  });
+}
+
+function renderTrend() {
+  $("trend-note").textContent = {
+    hour: `By hour on ${shortDate(data.date)}`,
+    day: `Last 14 days up to ${shortDate(data.date)}`,
+    week: "Last 12 weeks, starting Sunday",
+    month: "Last 12 months",
+  }[view];
+  barChart($("trend"), trendItems(), view === "month" ? 1 : view === "hour" ? 3 : 2);
+}
+
+function renderBusyness() {
+  const capacity = Math.max(1, Number($("capacity").value) || 1);
+  const people = data.isToday ? data.day.inside : data.day.peak;
+  const share = people / capacity;
+  const label = share >= 0.66 ? "Very busy" : share >= 0.33 ? "A little busy" : "Not busy";
+
+  $("busy-label").textContent = data.lastReport ? label : "No data yet";
+  $("busy-detail").textContent =
+    `${people} of ${capacity} (${Math.round(share * 100)}%) ${data.isToday ? "inside now" : "at the day's peak"}`;
+  $("busy-fill").style.width = `${Math.min(100, share * 100)}%`;
+}
+
+function describeChange(now, before, name) {
+  if (before === null) return `no data for ${name}`;
+  const diff = now - before;
+  if (diff === 0) return `same as ${name} (${before})`;
+  return `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)} vs ${name} (${before})`;
+}
+
+function render() {
+  const { day } = data;
+
+  $("banner").hidden = !data.sample;
+  $("status").textContent = data.lastReport
+    ? `${data.sample ? "Last sample report" : "Last report from the sensor"}: ${data.lastReport.replace("T", " ")}`
+    : "No reports saved yet. Walk under the sensor to create one.";
+
+  $("entered").textContent = day.entered.toLocaleString();
+  $("exited").textContent = day.exited.toLocaleString();
+  $("inside-title").textContent = data.isToday ? "Inside now" : "Inside at day end";
+  $("inside").textContent = day.inside;
+  $("average").textContent = round(day.average);
+  $("peak").textContent = day.peak;
+
+  const when = data.isToday ? "by this time " : "";
+  const compare = $("compare");
+  compare.replaceChildren(
+    el("div", "", describeChange(day.entered, data.previousDay, `${when}the day before`)),
+    el("div", "", describeChange(day.entered, data.previousWeek, `${when}a week before`)),
+  );
+
+  $("zone-label").hidden = data.zones.length < 2;
+  $("zone").replaceChildren(...data.zones.map((z) => new Option(z, z, false, z === data.zone)));
+  if (!$("date").value) $("date").value = data.date;
+
+  renderBusyness();
+  renderTrend();
+
+  const note = `Average entries over ${data.daysOfData} day(s) with data`;
+  $("hours-note").textContent = note;
+  $("weekdays-note").textContent = note;
+  barChart($("hours"), data.busiestHours.map((v, i) => ({
+    label: String(i).padStart(2, "0"),
+    title: hourLabel(i),
+    value: v,
+    text: `${round(v)} entries`,
+  })), 3);
+  barChart($("weekdays"), data.busiestWeekdays.map((v, i) => ({
+    label: WEEKDAYS[i],
+    title: WEEKDAYS[i],
+    value: v,
+    text: `${round(v)} entries`,
+  })));
+}
+
+// Leaving the date on today keeps the page following today past midnight.
+let pickedDate = "";
+let latestRequest = 0;
+
+async function load() {
+  const request = ++latestRequest;
+  const query = new URLSearchParams();
+  if (pickedDate) query.set("date", pickedDate);
+  if ($("zone").value) query.set("zone", $("zone").value);
+
+  try {
+    const response = await fetch(`/api/dashboard?${query}`);
+    if (!response.ok) throw new Error(response.status);
+    const result = await response.json();
+    if (request !== latestRequest) return;
+    data = result;
+    if (!pickedDate) $("date").value = data.date;
+    render();
+  } catch (err) {
+    console.error(err);
+    $("status").textContent = "Can't reach the server. Retrying…";
+  }
+}
+
+// Ask for the next map only after this one finishes, so requests never pile up.
+function loadMap() {
+  const next = new Image();
+  next.onload = () => {
+    $("map").src = next.src;
+    $("map").hidden = false;
+    $("map-message").textContent = "";
+    setTimeout(loadMap, 2000);
+  };
+  next.onerror = () => {
+    $("map").hidden = true;
+    $("map-message").textContent =
+      "Map unavailable. Check that the sensor is on. Retrying…";
+    setTimeout(loadMap, 10000);
+  };
+  next.src = `/traffic-map?t=${Date.now()}`;
+}
+
+$("capacity").value = localStorage.getItem("capacity") || 20;
+$("capacity").addEventListener("input", () => {
+  localStorage.setItem("capacity", $("capacity").value);
+  if (data) renderBusyness();
+});
+
+$("date").addEventListener("change", () => {
+  pickedDate = $("date").value;
+  load();
+});
+$("zone").addEventListener("change", load);
+
+$("tabs").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  view = button.dataset.view;
+  for (const other of $("tabs").children) {
+    other.setAttribute("aria-pressed", String(other === button));
+  }
+  if (data) renderTrend();
+});
+
+addEventListener("scroll", hideTooltip);
+
+load();
+setInterval(load, 5000);
+loadMap();

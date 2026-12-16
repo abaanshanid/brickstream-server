@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Footfall dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Footfall dashboard</h1>
+    <div class="filters">
+      <label>Date <input type="date" id="date"></label>
+      <label id="zone-label" hidden>Zone <select id="zone"></select></label>
+      <label>Capacity <input type="number" id="capacity" min="1" step="1"></label>
+    </div>
+  </header>
+
+  <p id="banner" class="banner" hidden>Sample data: these numbers are invented.</p>
+  <p id="status" class="muted" role="status">Loading…</p>
+
+  <main>
+    <section class="tiles">
+      <div class="card tile"><h2>Entries</h2><strong id="entered">–</strong><span id="compare" class="muted"></span></div>
+      <div class="card tile"><h2>Exits</h2><strong id="exited">–</strong></div>
+      <div class="card tile"><h2 id="inside-title">Inside now</h2><strong id="inside">–</strong><span class="muted">estimate</span></div>
+      <div class="card tile"><h2>Average occupancy</h2><strong id="average">–</strong><span class="muted">estimate</span></div>
+      <div class="card tile"><h2>Peak occupancy</h2><strong id="peak">–</strong><span class="muted">estimate</span></div>
+    </section>
+
+    <section class="card">
+      <h2>Busyness</h2>
+      <p><strong id="busy-label">–</strong> <span id="busy-detail" class="muted"></span></p>
+      <div class="meter"><div id="busy-fill"></div></div>
+      <p class="muted">Not busy below 33% of capacity, a little busy below 66%, very busy from 66%.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Entries over time</h2>
+        <div class="tabs" id="tabs">
+          <button data-view="hour" aria-pressed="true">Hour</button>
+          <button data-view="day" aria-pressed="false">Day</button>
+          <button data-view="week" aria-pressed="false">Week</button>
+          <button data-view="month" aria-pressed="false">Month</button>
+        </div>
+      </div>
+      <p class="muted" id="trend-note"></p>
+      <div id="trend"></div>
+    </section>
+
+    <div class="pair">
+      <section class="card">
+        <h2>Busiest hours</h2>
+        <p class="muted" id="hours-note"></p>
+        <div id="hours"></div>
+      </section>
+      <section class="card">
+        <h2>Busiest days</h2>
+        <p class="muted" id="weekdays-note"></p>
+        <div id="weekdays"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Traffic map <span class="muted">(live from the sensor)</span></h2>
+      <img id="map" alt="Start and stop positions of people under the sensor" hidden>
+      <p id="map-message" class="muted">Loading…</p>
+    </section>
+  </main>
+
+  <div id="tooltip" role="tooltip" hidden></div>
+  <script src="dashboard.js"></script>
+</body>
+</html>
