@@ -54,6 +54,17 @@ function openStore(file) {
     );
     CREATE INDEX IF NOT EXISTS reports_zone ON reports (sensor, zone, id);
 
+    CREATE INDEX IF NOT EXISTS reports_time ON reports (sensor, ts);
+
+    -- Running totals per hour, so the dashboard never re-adds the whole history.
+    CREATE TABLE IF NOT EXISTS hourly (
+      sensor TEXT NOT NULL,
+      hour TEXT NOT NULL, -- "YYYY-MM-DDTHH"
+      entered INTEGER NOT NULL,
+      exited INTEGER NOT NULL,
+      PRIMARY KEY (sensor, hour)
+    );
+
     CREATE TABLE IF NOT EXISTS cameras (
       mac TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -73,6 +84,26 @@ function openStore(file) {
       ip TEXT,
       last_seen TEXT
     );
+  `);
+
+  // Databases from before hourly totals existed are filled in once.
+  if (db.prepare("PRAGMA user_version").get().user_version < 1) {
+    db.exec(`
+      BEGIN;
+      DELETE FROM hourly;
+      INSERT INTO hourly
+        SELECT sensor, substr(ts, 1, 13), SUM(entered), SUM(exited)
+        FROM reports GROUP BY 1, 2;
+      PRAGMA user_version = 1;
+      COMMIT;
+    `);
+  }
+
+  const addToHour = db.prepare(`
+    INSERT INTO hourly VALUES (?, ?, ?, ?)
+    ON CONFLICT (sensor, hour) DO UPDATE SET
+      entered = entered + excluded.entered,
+      exited = exited + excluded.exited
   `);
 
   const lastReport = db.prepare(
@@ -107,21 +138,43 @@ function openStore(file) {
       exited = exits >= last.total_exits ? exits - last.total_exits : exits;
     }
 
-    insert.run(
-      timestamp,
-      String(sensor),
-      String(zone),
-      enters,
-      exits,
-      entered,
-      exited,
-    );
+    // The report and its hourly total are saved together or not at all.
+    db.exec("SAVEPOINT report");
+    try {
+      insert.run(
+        timestamp,
+        String(sensor),
+        String(zone),
+        enters,
+        exits,
+        entered,
+        exited,
+      );
+      addToHour.run(String(sensor), timestamp.slice(0, 13), entered, exited);
+      db.exec("RELEASE report");
+    } catch (err) {
+      db.exec("ROLLBACK TO report; RELEASE report");
+      throw err;
+    }
   }
 
   const findCamera = db.prepare("SELECT * FROM cameras WHERE mac = ?");
 
   // Reports saved before cameras were registered are filed under the host name.
-  const adopt = db.prepare("UPDATE reports SET sensor = ? WHERE sensor = ?");
+  const moveReports = db.prepare("UPDATE reports SET sensor = ? WHERE sensor = ?");
+  const moveHours = db.prepare(`
+    INSERT INTO hourly SELECT ?, hour, entered, exited FROM hourly WHERE sensor = ?
+    ON CONFLICT (sensor, hour) DO UPDATE SET
+      entered = entered + excluded.entered,
+      exited = exited + excluded.exited
+  `);
+  const dropHours = db.prepare("DELETE FROM hourly WHERE sensor = ?");
+
+  function adopt(mac, hostname) {
+    if (moveReports.run(mac, hostname).changes === 0) return;
+    moveHours.run(mac, hostname);
+    dropHours.run(hostname);
+  }
 
   // Only approved cameras are counted. Others are listed for approval.
   function sensorReport({ mac, hostname, ip }, readings, now = new Date()) {
@@ -140,7 +193,7 @@ function openStore(file) {
 
     db.prepare("UPDATE cameras SET hostname = ?, ip = ?, last_seen = ? WHERE mac = ?")
       .run(...info, id);
-    if (info[0]) adopt.run(id, info[0]);
+    if (info[0]) adopt(id, info[0]);
     for (const reading of readings) record({ ...reading, sensor: id });
     return true;
   }
@@ -166,7 +219,7 @@ function openStore(file) {
       ON CONFLICT (mac) DO UPDATE SET name = excluded.name, site = excluded.site
     `).run(id, cleanName, cleanSite, seen?.hostname ?? null, seen?.ip ?? null, seen?.last_seen ?? null);
     db.prepare("DELETE FROM pending WHERE mac = ?").run(id);
-    if (seen?.hostname) adopt.run(id, seen.hostname);
+    if (seen?.hostname) adopt(id, seen.hostname);
 
     db.prepare("INSERT OR IGNORE INTO sites VALUES (?, 20)").run(cleanSite);
     if (hasCapacity) {
@@ -235,36 +288,38 @@ function openStore(file) {
       ?? null;
     const inSite = registered.filter((c) => c.site === selectedSite);
     const macs = one ? [one.mac] : inSite.map((c) => c.mac);
-    const rows = db
-      .prepare(`SELECT * FROM reports WHERE sensor IN (${macs.map(() => "?").join(",") || "NULL"})
-                ORDER BY ts, id`)
-      .all(...macs);
-
-    const byDate = new Map();
-    for (const row of rows) {
-      const key = row.ts.slice(0, 10);
-      if (!byDate.has(key)) byDate.set(key, []);
-      byDate.get(key).push(row);
-    }
-
+    const list = macs.map(() => "?").join(",") || "NULL";
     const nowStamp = toStamp(now);
     const today = nowStamp.slice(0, 10);
     const day = date || today;
     const isToday = day === today;
 
-    const sumEntered = (list, upTo = 86400) =>
-      list.reduce((n, r) => n + (seconds(r.ts) <= upTo ? r.entered : 0), 0);
+    const dayRows = db
+      .prepare(`SELECT ts, entered, exited FROM reports
+                WHERE sensor IN (${list}) AND ts >= ? AND ts < ? ORDER BY ts, id`)
+      .all(...macs, day, addDays(day, 1));
+    const hours = db
+      .prepare(`SELECT hour, SUM(entered) AS entered FROM hourly
+                WHERE sensor IN (${list}) GROUP BY hour`)
+      .all(...macs);
+    const latest = db.prepare("SELECT MAX(ts) AS ts FROM reports WHERE sensor = ?");
+    const lastSeen = macs.map((mac) => latest.get(mac).ts).filter(Boolean).sort().at(-1);
+
+    const totals = new Map(); // date -> entries
+    for (const { hour, entered } of hours) {
+      const key = hour.slice(0, 10);
+      totals.set(key, (totals.get(key) ?? 0) + entered);
+    }
 
     // Compare like with like: for today, only count up to the current time.
+    const enteredBetween = db.prepare(`SELECT SUM(entered) AS n FROM reports
+      WHERE sensor IN (${list}) AND ts >= ? AND ts <= ?`);
     const compare = (daysBack) => {
-      const other = byDate.get(addDays(day, -daysBack));
-      if (!other) return null;
-      return sumEntered(other, isToday ? seconds(nowStamp) : 86400);
+      const other = addDays(day, -daysBack);
+      if (!totals.has(other)) return null;
+      if (!isToday) return totals.get(other);
+      return enteredBetween.get(...macs, other, `${other}T${nowStamp.slice(11)}`).n ?? 0;
     };
-
-    const totals = new Map(
-      [...byDate].map(([key, list]) => [key, sumEntered(list)]),
-    );
 
     // Entries for each period; `days` is how many of its days have any data.
     const bucket = (label, from, to) => {
@@ -305,9 +360,9 @@ function openStore(file) {
     const hourSums = Array(24).fill(0);
     const weekdaySums = Array(7).fill(0);
     const weekdayDays = Array(7).fill(0);
-    for (const [key, list] of byDate) {
-      for (const r of list) hourSums[Number(r.ts.slice(11, 13))] += r.entered;
-      weekdaySums[weekday(key)] += totals.get(key);
+    for (const { hour, entered } of hours) hourSums[Number(hour.slice(11, 13))] += entered;
+    for (const [key, total] of totals) {
+      weekdaySums[weekday(key)] += total;
       weekdayDays[weekday(key)] += 1;
     }
 
@@ -321,9 +376,9 @@ function openStore(file) {
       partial: Boolean(one) && inSite.length > 1,
       date: day,
       isToday,
-      lastReport: rows.at(-1)?.ts ?? null,
+      lastReport: lastSeen ?? null,
       day: summariseDay(
-        byDate.get(day) ?? [],
+        dayRows,
         day,
         isToday ? seconds(nowStamp) : null,
       ),
@@ -332,11 +387,11 @@ function openStore(file) {
       daily,
       weekly,
       monthly,
-      busiestHours: hourSums.map((n) => (byDate.size ? n / byDate.size : 0)),
+      busiestHours: hourSums.map((n) => (totals.size ? n / totals.size : 0)),
       busiestWeekdays: weekdaySums.map((n, i) =>
         weekdayDays[i] ? n / weekdayDays[i] : 0,
       ),
-      daysOfData: byDate.size,
+      daysOfData: totals.size,
     };
   }
 
