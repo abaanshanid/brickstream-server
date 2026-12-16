@@ -204,24 +204,6 @@ async function load() {
   }
 }
 
-// Ask for the next map only after this one finishes, so requests never pile up.
-function loadMap() {
-  const next = new Image();
-  next.onload = () => {
-    $("map").src = next.src;
-    $("map").hidden = false;
-    $("map-message").textContent = "";
-    setTimeout(loadMap, 2000);
-  };
-  next.onerror = () => {
-    $("map").hidden = true;
-    $("map-message").textContent =
-      "Map unavailable. Check that the sensor is on. Retrying…";
-    setTimeout(loadMap, 10000);
-  };
-  next.src = `/traffic-map?t=${Date.now()}`;
-}
-
 $("capacity").value = localStorage.getItem("capacity") || 20;
 $("capacity").addEventListener("input", () => {
   localStorage.setItem("capacity", $("capacity").value);
@@ -248,4 +230,3 @@ addEventListener("scroll", hideTooltip);
 
 load();
 setInterval(load, 5000);
-loadMap();

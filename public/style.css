@@ -93,8 +93,6 @@ details { margin-top: 8px; color: var(--muted); }
 table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
 td { padding: 2px 12px 2px 0; border-bottom: 1px solid var(--grid); }
 
-#map { display: block; width: 100%; max-width: 576px; border-radius: 6px; image-rendering: pixelated; }
-
 #tooltip {
   position: fixed;
   pointer-events: none;

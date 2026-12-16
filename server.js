@@ -97,43 +97,6 @@ app.get("/api/dashboard", (req, res) => {
 
 app.use(express.static(path.join(__dirname, "public")));
 
-// The sensor only draws the map while a viewer is registered with it, as its
-// own dashboard does. Reusing one id keeps this server a single viewer.
-const VIEWER_ID = Date.now();
-
-async function registerMapViewer() {
-  const response = await fetch(
-    "http://192.168.1.7/restapi/videoStream/Register" +
-      `?imageFilename=trafficMapImage.jpg&uuid=${VIEWER_ID}&plink=false`,
-    { signal: AbortSignal.timeout(5000) },
-  );
-  await response.arrayBuffer();
-}
-
-app.get("/traffic-map", async (req, res) => {
-  try {
-    await registerMapViewer();
-
-    const response = await fetch(
-      `http://192.168.1.7/trafficMapImage.jpg?bust=${Date.now()}`,
-      { signal: AbortSignal.timeout(5000) },
-    );
-
-    if (!response.ok) {
-      throw new Error(`Sensor returned ${response.status}`);
-    }
-
-    const image = Buffer.from(await response.arrayBuffer());
-
-    res.set("Content-Type", "image/jpeg");
-    res.set("Cache-Control", "no-store");
-    res.send(image);
-  } catch (err) {
-    console.error(err);
-    res.status(502).send("Failed to retrieve traffic map");
-  }
-});
-
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
   console.log(`Dashboard: http://localhost:${PORT}`);
