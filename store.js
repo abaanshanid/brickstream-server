@@ -29,6 +29,15 @@ const seconds = (stamp) =>
   Number(stamp.slice(14, 16)) * 60 +
   Number(stamp.slice(17, 19));
 
+// Accepts 00:b0:9d:..., 00-B0-9D-... or 00b09d...
+function normaliseMac(mac) {
+  const hex = String(mac ?? "").replace(/[:\-\s]/g, "").toLowerCase();
+  return /^[0-9a-f]{12}$/.test(hex) ? hex.match(/../g).join(":") : null;
+}
+
+// A mistake in what someone typed, safe to show back to them.
+class InputError extends Error {}
+
 function openStore(file) {
   const db = new DatabaseSync(file);
 
@@ -44,6 +53,26 @@ function openStore(file) {
       exited INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS reports_zone ON reports (sensor, zone, id);
+
+    CREATE TABLE IF NOT EXISTS cameras (
+      mac TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      site TEXT NOT NULL,
+      hostname TEXT,
+      ip TEXT,
+      last_seen TEXT
+    );
+    CREATE TABLE IF NOT EXISTS sites (
+      name TEXT PRIMARY KEY,
+      capacity INTEGER NOT NULL
+    );
+    -- Cameras that have sent data but have not been approved yet.
+    CREATE TABLE IF NOT EXISTS pending (
+      mac TEXT PRIMARY KEY,
+      hostname TEXT,
+      ip TEXT,
+      last_seen TEXT
+    );
   `);
 
   const lastReport = db.prepare(
@@ -89,6 +118,77 @@ function openStore(file) {
     );
   }
 
+  const findCamera = db.prepare("SELECT * FROM cameras WHERE mac = ?");
+
+  // Reports saved before cameras were registered are filed under the host name.
+  const adopt = db.prepare("UPDATE reports SET sensor = ? WHERE sensor = ?");
+
+  // Only approved cameras are counted. Others are listed for approval.
+  function sensorReport({ mac, hostname, ip }, readings, now = new Date()) {
+    const id = normaliseMac(mac);
+    if (!id) throw new Error("Report has no valid MAC address");
+    const info = [String(hostname ?? ""), String(ip ?? ""), toStamp(now)];
+
+    if (!findCamera.get(id)) {
+      const known = db.prepare("SELECT 1 FROM pending WHERE mac = ?").get(id);
+      const { n } = db.prepare("SELECT COUNT(*) AS n FROM pending").get();
+      if (known || n < 50) {
+        db.prepare("INSERT OR REPLACE INTO pending VALUES (?, ?, ?, ?)").run(id, ...info);
+      }
+      return false;
+    }
+
+    db.prepare("UPDATE cameras SET hostname = ?, ip = ?, last_seen = ? WHERE mac = ?")
+      .run(...info, id);
+    if (info[0]) adopt.run(id, info[0]);
+    for (const reading of readings) record({ ...reading, sensor: id });
+    return true;
+  }
+
+  // Adds a camera, or updates it if the MAC address is already registered.
+  function saveCamera({ mac, name, site, capacity }) {
+    const id = normaliseMac(mac);
+    const cleanName = String(name ?? "").trim().slice(0, 60);
+    const cleanSite = String(site ?? "").trim().slice(0, 60);
+    if (!id) throw new InputError("Enter a MAC address such as 00:b0:9d:32:8a:6e");
+    if (!cleanName || !cleanSite) throw new InputError("Enter a name and a site");
+
+    const hasCapacity = capacity !== undefined && capacity !== null && capacity !== "";
+    const size = Number(capacity);
+    if (hasCapacity && !(Number.isInteger(size) && size > 0)) {
+      throw new InputError("Capacity must be a whole number above zero");
+    }
+
+    const seen = db.prepare("SELECT * FROM pending WHERE mac = ?").get(id);
+    db.prepare(`
+      INSERT INTO cameras (mac, name, site, hostname, ip, last_seen)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (mac) DO UPDATE SET name = excluded.name, site = excluded.site
+    `).run(id, cleanName, cleanSite, seen?.hostname ?? null, seen?.ip ?? null, seen?.last_seen ?? null);
+    db.prepare("DELETE FROM pending WHERE mac = ?").run(id);
+    if (seen?.hostname) adopt.run(id, seen.hostname);
+
+    db.prepare("INSERT OR IGNORE INTO sites VALUES (?, 20)").run(cleanSite);
+    if (hasCapacity) {
+      db.prepare("UPDATE sites SET capacity = ? WHERE name = ?").run(size, cleanSite);
+    }
+  }
+
+  // Saved counts are kept, so adding the camera again brings them back.
+  function removeCamera(mac) {
+    db.prepare("DELETE FROM cameras WHERE mac = ?").run(normaliseMac(mac) ?? "");
+  }
+
+  function cameras() {
+    return {
+      cameras: db.prepare(`
+        SELECT c.*, s.capacity FROM cameras c JOIN sites s ON s.name = c.site
+        ORDER BY c.site, c.name
+      `).all(),
+      pending: db.prepare("SELECT * FROM pending ORDER BY last_seen DESC").all(),
+    };
+  }
+
   // Occupancy starts at zero each day and is never allowed to go below it.
   function summariseDay(rows, date, endSecond) {
     const hours = Array.from({ length: 24 }, () => ({ entered: 0, exited: 0 }));
@@ -125,15 +225,20 @@ function openStore(file) {
     return { date, entered, exited, inside, peak, average, hours };
   }
 
-  function dashboard({ date, zone, now = new Date() }) {
-    const zones = db
-      .prepare("SELECT DISTINCT zone FROM reports ORDER BY zone")
-      .all()
-      .map((r) => r.zone);
-    const selected = zones.includes(zone) ? zone : (zones[0] ?? null);
+  // Shows one camera, or all the cameras of a site added together.
+  function dashboard({ date, site, camera, now = new Date() }) {
+    const registered = cameras().cameras;
+    const one = registered.find((c) => c.mac === camera);
+    const selectedSite = one?.site
+      ?? registered.find((c) => c.site === site)?.site
+      ?? registered[0]?.site
+      ?? null;
+    const inSite = registered.filter((c) => c.site === selectedSite);
+    const macs = one ? [one.mac] : inSite.map((c) => c.mac);
     const rows = db
-      .prepare("SELECT * FROM reports WHERE zone = ? ORDER BY ts, id")
-      .all(selected ?? "");
+      .prepare(`SELECT * FROM reports WHERE sensor IN (${macs.map(() => "?").join(",") || "NULL"})
+                ORDER BY ts, id`)
+      .all(...macs);
 
     const byDate = new Map();
     for (const row of rows) {
@@ -207,8 +312,13 @@ function openStore(file) {
     }
 
     return {
-      zones,
-      zone: selected,
+      cameras: registered.map(({ mac, name, site }) => ({ mac, name, site })),
+      pendingCount: cameras().pending.length,
+      site: selectedSite,
+      camera: one?.mac ?? null,
+      capacity: inSite[0]?.capacity ?? null,
+      // One entrance of several cannot say how many people are inside.
+      partial: Boolean(one) && inSite.length > 1,
       date: day,
       isToday,
       lastReport: rows.at(-1)?.ts ?? null,
@@ -230,7 +340,7 @@ function openStore(file) {
     };
   }
 
-  return { db, record, dashboard };
+  return { db, record, sensorReport, saveCamera, removeCamera, cameras, dashboard };
 }
 
 // Invented traffic for trying the dashboard out. Only used with --sample.
@@ -238,19 +348,36 @@ function addSampleData(store, now = new Date()) {
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const shape = [2, 4, 6, 9, 11, 8, 6, 7, 10, 12, 9, 5, 2]; // 09:00 to 21:00
+  const sample = [
+    { mac: "02:00:00:00:00:01", name: "Front door", site: "Sample Shop", capacity: 20, scale: 1 },
+    { mac: "02:00:00:00:00:02", name: "Back door", site: "Sample Shop", capacity: 20, scale: 0.5 },
+    { mac: "02:00:00:00:00:03", name: "Entrance", site: "Sample Office", capacity: 40, scale: 0.8 },
+  ];
+
+  store.db.exec("BEGIN");
+  for (const camera of sample) {
+    store.saveCamera(camera);
+    fillCamera(store, camera, now, shape, random);
+    store.db.prepare("UPDATE cameras SET last_seen = ? WHERE mac = ?")
+      .run(toStamp(now), camera.mac);
+  }
+  store.sensorReport({ mac: "02:00:00:00:00:04", hostname: "Cam-SAMPLE" }, [], now);
+  store.db.exec("COMMIT");
+}
+
+function fillCamera(store, { mac, scale }, now, shape, random) {
   let enters = 0;
   let exits = 0;
 
   const add = (at) =>
     store.record({
       timestamp: toStamp(at),
-      sensor: "SAMPLE",
+      sensor: mac,
       zone: "House",
       enters,
       exits,
     });
 
-  store.db.exec("BEGIN");
   for (let back = 75; back >= 0; back--) {
     const date = new Date(now);
     date.setDate(date.getDate() - back);
@@ -262,7 +389,7 @@ function addSampleData(store, now = new Date()) {
       at.setHours(0, minute, 0, 0);
       if (at > now) break;
 
-      const rate = (shape[Math.floor(minute / 60) - 9] / 12) * busy;
+      const rate = (shape[Math.floor(minute / 60) - 9] / 12) * busy * scale;
       const arriving = Math.floor(random() * 2.4 * rate);
       let leaving = 0;
       for (let i = 0; i < inside; i++) if (random() < 0.16) leaving++;
@@ -274,7 +401,6 @@ function addSampleData(store, now = new Date()) {
       add(at);
     }
   }
-  store.db.exec("COMMIT");
 }
 
-module.exports = { openStore, addSampleData, toStamp };
+module.exports = { openStore, addSampleData, toStamp, InputError };

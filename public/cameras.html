@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cameras</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Cameras</h1>
+    <a href="/">Back to dashboard</a>
+  </header>
+
+  <p id="banner" class="banner" hidden>Sample data: changes here are not saved.</p>
+
+  <main>
+    <section class="card">
+      <h2 id="form-title">Add a camera</h2>
+      <form id="form">
+        <label>MAC address <input name="mac" required placeholder="00:b0:9d:32:8a:6e"></label>
+        <label>Camera name <input name="name" required maxlength="60" placeholder="Front door"></label>
+        <label>Site <input name="site" required maxlength="60" list="sites" placeholder="Main shop"></label>
+        <datalist id="sites"></datalist>
+        <label>Site capacity <input name="capacity" type="number" min="1" step="1" placeholder="20"></label>
+        <button>Save</button>
+        <button type="reset">Clear</button>
+      </form>
+      <p class="muted">Cameras that share a site are added together. Capacity applies to the whole site.</p>
+      <p id="message" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2>Waiting for approval</h2>
+      <p class="muted">A camera appears here once it sends its first report. Walk under it to trigger one.</p>
+      <div id="pending" class="scroll"></div>
+    </section>
+
+    <section class="card">
+      <h2>Registered cameras</h2>
+      <div id="cameras" class="scroll"></div>
+    </section>
+  </main>
+
+  <script src="cameras.js"></script>
+</body>
+</html>

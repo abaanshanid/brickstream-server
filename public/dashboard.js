@@ -116,7 +116,7 @@ function renderTrend() {
 }
 
 function renderBusyness() {
-  const capacity = Math.max(1, Number($("capacity").value) || 1);
+  const capacity = data.capacity || 1;
   const people = data.isToday ? data.day.inside : data.day.peak;
   const share = people / capacity;
   const label = share >= 0.66 ? "Very busy" : share >= 0.33 ? "A little busy" : "Not busy";
@@ -134,13 +134,35 @@ function describeChange(now, before, name) {
   return `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)} vs ${name} (${before})`;
 }
 
+// Each site, followed by its individual cameras when it has more than one.
+function renderScope() {
+  const select = $("scope");
+  const signature = JSON.stringify(data.cameras);
+
+  if (select.dataset.signature !== signature) {
+    select.dataset.signature = signature;
+    const options = [];
+    for (const site of new Set(data.cameras.map((c) => c.site))) {
+      const members = data.cameras.filter((c) => c.site === site);
+      options.push(new Option(site, `site:${site}`));
+      if (members.length > 1) {
+        for (const c of members) options.push(new Option(`— ${c.name}`, `camera:${c.mac}`));
+      }
+    }
+    select.replaceChildren(...options);
+  }
+  select.value = data.camera ? `camera:${data.camera}` : `site:${data.site}`;
+}
+
 function render() {
   const { day } = data;
 
   $("banner").hidden = !data.sample;
   $("status").textContent = data.lastReport
     ? `${data.sample ? "Last sample report" : "Last report from the sensor"}: ${data.lastReport.replace("T", " ")}`
-    : "No reports saved yet. Walk under the sensor to create one.";
+    : data.site
+      ? "No counts saved yet for this selection."
+      : "No cameras registered yet. Use Manage cameras to add one.";
 
   $("entered").textContent = day.entered.toLocaleString();
   $("exited").textContent = day.exited.toLocaleString();
@@ -156,8 +178,12 @@ function render() {
     el("div", "", describeChange(day.entered, data.previousWeek, `${when}a week before`)),
   );
 
-  $("zone-label").hidden = data.zones.length < 2;
-  $("zone").replaceChildren(...data.zones.map((z) => new Option(z, z, false, z === data.zone)));
+  renderScope();
+  $("partial").hidden = !data.partial;
+  for (const node of document.querySelectorAll(".occupancy")) node.hidden = data.partial;
+  $("pending").hidden = data.pendingCount === 0;
+  $("pending").firstChild.textContent =
+    `${data.pendingCount} camera(s) waiting for approval. Their counts are not being saved.`;
   if (!$("date").value) $("date").value = data.date;
 
   renderBusyness();
@@ -183,12 +209,16 @@ function render() {
 // Leaving the date on today keeps the page following today past midnight.
 let pickedDate = "";
 let latestRequest = 0;
+let scope = localStorage.getItem("scope") || "";
 
 async function load() {
   const request = ++latestRequest;
   const query = new URLSearchParams();
   if (pickedDate) query.set("date", pickedDate);
-  if ($("zone").value) query.set("zone", $("zone").value);
+  if (scope) {
+    const split = scope.indexOf(":");
+    query.set(scope.slice(0, split), scope.slice(split + 1));
+  }
 
   try {
     const response = await fetch(`/api/dashboard?${query}`);
@@ -204,17 +234,15 @@ async function load() {
   }
 }
 
-$("capacity").value = localStorage.getItem("capacity") || 20;
-$("capacity").addEventListener("input", () => {
-  localStorage.setItem("capacity", $("capacity").value);
-  if (data) renderBusyness();
-});
-
 $("date").addEventListener("change", () => {
   pickedDate = $("date").value;
   load();
 });
-$("zone").addEventListener("change", load);
+$("scope").addEventListener("change", () => {
+  scope = $("scope").value;
+  localStorage.setItem("scope", scope);
+  load();
+});
 
 $("tabs").addEventListener("click", (event) => {
   const button = event.target.closest("button");

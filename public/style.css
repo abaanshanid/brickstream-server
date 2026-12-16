@@ -102,3 +102,9 @@ td { padding: 2px 12px 2px 0; border-bottom: 1px solid var(--grid); }
   padding: 4px 8px;
   font-size: 12px;
 }
+
+form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 8px; }
+form label { display: flex; flex-direction: column; gap: 2px; }
+th { text-align: left; padding: 2px 12px 2px 0; }
+.scroll { overflow-x: auto; }
+a { color: var(--series); }
