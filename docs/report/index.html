@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Footfall dashboard: feature report</title>
+  <meta name="claude:search" content="A feature report for a people-counting dashboard built on a FLIR Brickstream 3D Gen 2 camera. It walks through each screen with screenshots: live entry and exit counts, occupancy, busyness, charts by hour to month, a movement heat map, camera registration and sites. Also covers how it works, setup, and current limits. Also called a product walkthrough or documentation.">
+  <style>
+    :root { color-scheme: light dark; --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --muted: #62615d; --line: rgba(11,11,11,.12); --accent: #1f66bd; --soft: #e8f0fb; }
+    @media (prefers-color-scheme: dark) { :root { --page: #0d0d0d; --surface: #1a1a19; --ink: #fff; --muted: #b3b1aa; --line: rgba(255,255,255,.14); --accent: #6aa7ee; --soft: #1c2a3f; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.6 system-ui, "Segoe UI", sans-serif; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 32px 20px 80px; }
+    h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+    h2 { font-size: 24px; margin: 56px 0 8px; padding-top: 24px; border-top: 1px solid var(--line); }
+    h3 { font-size: 18px; margin: 32px 0 4px; }
+    p { margin: 8px 0; }
+    .lead { font-size: 18px; color: var(--muted); }
+    .muted, figcaption { color: var(--muted); font-size: 14px; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 24px 0 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+    a { color: var(--accent); }
+    figure { margin: 16px 0 24px; }
+    figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    figcaption { margin-top: 6px; }
+    .note { background: var(--soft); border-radius: 10px; padding: 12px 16px; margin: 20px 0; font-size: 15px; }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+    .phone img { max-width: 300px; margin: 0 auto; }
+    table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 15px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-weight: 600; background: var(--surface); }
+    code { font: 14px ui-monospace, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+    pre { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+    pre code { border: 0; padding: 0; background: none; }
+    ul { padding-left: 22px; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Footfall dashboard</h1>
+  <p class="lead">A people-counting dashboard built on the FLIR Brickstream 3D Gen 2 camera. The camera does the detecting and counting. This server collects what it sends, keeps the history, and shows it.</p>
+  <p class="muted">Report written 17 December 2026. Status: working locally with one camera.</p>
+
+  <div class="note"><strong>About the screenshots.</strong> They come from the dashboard's sample-data mode (simulated shop traffic in the same format as the camera's data), so every screen can be shown fully populated. The real camera has only recorded a small number of test walks so far.</div>
+
+  <nav>
+    <a href="#summary">Summary</a>
+    <a href="#counts">Counts and occupancy</a>
+    <a href="#charts">Charts</a>
+    <a href="#map">Movement map</a>
+    <a href="#cameras">Cameras and sites</a>
+    <a href="#display">Display</a>
+    <a href="#how">How it works</a>
+    <a href="#setup">Setup</a>
+    <a href="#limits">Limits and next steps</a>
+  </nav>
+
+  <h2 id="summary">Summary</h2>
+  <p>One page shows how many people entered and left, how many are inside, how busy it is, when the busy times are, and where people walk. Cameras are registered by the user and can be grouped into sites. Everything runs on a single Node.js server with a small database file, with no outside services.</p>
+
+  <figure>
+    <img src="img/01-overview.png" alt="The full dashboard: counts, busyness, hourly chart, movement heat map and busiest times" loading="lazy">
+    <figcaption>The whole dashboard on a desktop screen.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>Feature</th><th>What it shows</th><th>Data source</th></tr>
+    <tr><td>Entries and exits</td><td>Today's totals, compared with the day before and a week before</td><td>Camera's built-in counting</td></tr>
+    <tr><td>Occupancy</td><td>Inside now, average and peak (estimates)</td><td>Entries minus exits</td></tr>
+    <tr><td>Busyness</td><td>Not busy, a little busy or very busy, against a capacity you set</td><td>Occupancy</td></tr>
+    <tr><td>Entries over time</td><td>By hour, day, week and month</td><td>Saved counts</td></tr>
+    <tr><td>Busiest hours and days</td><td>Typical pattern over all saved days</td><td>Saved counts</td></tr>
+    <tr><td>Movement map</td><td>Heat map, walking paths, direction of movement</td><td>Camera's Track Data</td></tr>
+    <tr><td>Cameras and sites</td><td>Register cameras, approve new ones, group entrances into sites</td><td>Camera's MAC address</td></tr>
+  </table>
+
+  <h2 id="counts">Counts and occupancy</h2>
+
+  <h3>Entries, exits and comparisons</h3>
+  <p>The camera sends running totals of entries and exits about a second after anyone crosses its counting lines. The server works out how many people crossed in each report and adds them up for the day. Under the entries figure, the dashboard compares today with the same time yesterday and a week ago, so a quiet morning isn't compared with a full day.</p>
+  <figure>
+    <img src="img/03-tiles.png" alt="Five tiles: entries, exits, inside now, average occupancy and peak occupancy" loading="lazy">
+    <figcaption>The tiles at the top. Occupancy figures are labelled as estimates.</figcaption>
+  </figure>
+
+  <h3>Occupancy</h3>
+  <p><strong>Inside now</strong> is entries minus exits for the day, starting from zero each morning and never allowed below zero. <strong>Average</strong> is time-weighted across the day so far, and <strong>peak</strong> is the highest it reached. These are estimates: they are only right if every entrance is covered by a camera and every crossing is counted.</p>
+
+  <h3>Busyness</h3>
+  <p>Compares the number inside with the site's capacity: under 33% is "Not busy", under 66% "A little busy", and from 66% "Very busy". Capacity is set per site on the cameras page.</p>
+  <figure>
+    <img src="img/04-busyness.png" alt="Busyness card showing 5 of 40 inside and a progress bar" loading="lazy">
+  </figure>
+
+  <h3>Choosing the day</h3>
+  <p>The date box at the top switches the whole page to any past day. Left on today, the page follows today and keeps refreshing every 5 seconds.</p>
+  <figure>
+    <img src="img/02-header.png" alt="The page header with a date picker, a site selector and the Manage cameras button" loading="lazy">
+    <figcaption>Date picker, site or camera selector, and the Manage cameras button.</figcaption>
+  </figure>
+
+  <h2 id="charts">Charts</h2>
+
+  <h3>Entries over time</h3>
+  <p>One chart with four views: <strong>Hour</strong> (24 bars for the chosen day), <strong>Day</strong> (the last 14 days), <strong>Week</strong> (12 weeks, starting Sunday) and <strong>Month</strong> (12 months). Hovering or tabbing to a bar shows its exact figures, and every chart has a <em>Show as table</em> option.</p>
+  <figure>
+    <img src="img/05-trend-hour.png" alt="Bar chart of entries per hour" loading="lazy">
+    <figcaption>Hour view.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/06-trend-tooltip.png" alt="The hourly chart with a tooltip over one bar reading 13:00: 6 in, 7 out" loading="lazy">
+    <figcaption>Hovering over a bar shows its entries and exits.</figcaption>
+  </figure>
+  <div class="grid">
+    <figure><img src="img/07-trend-day.png" alt="Daily entries for the last 14 days" loading="lazy"><figcaption>Day view.</figcaption></figure>
+    <figure><img src="img/08-trend-week.png" alt="Weekly entries for the last 12 weeks" loading="lazy"><figcaption>Week view.</figcaption></figure>
+  </div>
+  <figure>
+    <img src="img/09-trend-month.png" alt="Monthly entries for the last 12 months" loading="lazy">
+    <figcaption>Month view.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/10-trend-table.png" alt="The hourly chart with its data table opened underneath" loading="lazy">
+    <figcaption>The same data as a table, for reading exact figures.</figcaption>
+  </figure>
+
+  <h3>Busiest hours and days</h3>
+  <p>Averages across every day with saved data: which hours of the day and which days of the week are typically busiest. Days with no reports at all are left out, so a day the server was off doesn't pull the average down.</p>
+  <figure>
+    <img src="img/11-busiest.png" alt="Two bar charts: average entries by hour of day, and by day of the week" loading="lazy">
+  </figure>
+
+  <h2 id="map">Movement map</h2>
+  <p>The camera can also send <em>Track Data</em>: the position of every person under it, about 15 times a second. The server saves each walk and the dashboard draws them for the chosen day. Three views:</p>
+  <ul>
+    <li><strong>Heat map:</strong> brighter squares had more walks through them. Each walk counts once per square, so someone standing still doesn't create a hot spot.</li>
+    <li><strong>Paths:</strong> one line per walk, with a dot where it ended.</li>
+    <li><strong>Direction:</strong> arrows showing which way people moved, one per direction in each area, thicker where more people went that way.</li>
+  </ul>
+  <figure>
+    <img src="img/12-map-heat.png" alt="Heat map of walking traffic as brighter and darker squares" loading="lazy">
+    <figcaption>Heat map.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/13-map-paths.png" alt="Walking paths drawn as lines across the camera's view" loading="lazy">
+    <figcaption>Paths.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/14-map-direction.png" alt="Arrows showing the main direction of movement across the camera's view" loading="lazy">
+    <figcaption>Direction.</figcaption>
+  </figure>
+  <p>Very short, barely moving detections (under a second, or less than about 40 units of movement) are left off the map as likely noise. Walks are kept for 30 days. If a site has several cameras, a camera menu appears above the map.</p>
+
+  <h2 id="cameras">Cameras and sites</h2>
+
+  <h3>Registering cameras</h3>
+  <p>Nothing is counted until a camera is registered. A camera that sends data for the first time appears under <em>Waiting for approval</em>; Register fills in the form, and you give it a name and a site. You can also add a camera in advance by typing its MAC address. Cameras are identified by MAC address, which is in every report.</p>
+  <figure>
+    <img src="img/19-cameras.png" alt="The cameras page with an add form, a waiting list and a list of registered cameras" loading="lazy">
+    <figcaption>The cameras page.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/20-register-form.png" alt="The form filled in to register a waiting camera" loading="lazy">
+    <figcaption>Registering a waiting camera: choose a name, a site and the site's capacity.</figcaption>
+  </figure>
+  <p>Edit changes a camera's name or site. Remove stops counting it, but its saved counts are kept and return if it is added again. Counts the camera made before it was registered are attached the first time it reports afterwards.</p>
+
+  <h3>Sites with several entrances</h3>
+  <p>Cameras that share a site name are added together, so a shop with two doors shows one occupancy figure. The <em>Show</em> menu chooses a whole site or a single camera.</p>
+  <figure>
+    <img src="img/15-site-two-entrances.png" alt="Dashboard showing a site made of two cameras added together" loading="lazy">
+    <figcaption>A site made of two cameras, added together.</figcaption>
+  </figure>
+  <p>One door of several can't say how many people are inside, so when a single camera is chosen, occupancy and busyness are hidden and a notice says so.</p>
+  <figure>
+    <img src="img/16-single-entrance.png" alt="Dashboard showing one camera, with a notice that occupancy is only shown for the whole site" loading="lazy">
+    <figcaption>One entrance of a multi-camera site.</figcaption>
+  </figure>
+
+  <h3>First use</h3>
+  <p>With no cameras registered, the dashboard asks for one instead of showing empty charts.</p>
+  <figure>
+    <img src="img/21-empty-state.png" alt="An Add your first camera message with an Add a camera button" loading="lazy">
+  </figure>
+
+  <h2 id="display">Display</h2>
+  <p>The page follows the device's light or dark setting and fits phone screens. Charts use one colour, labelled bars and a table option, so they don't depend on colour alone.</p>
+  <div class="grid">
+    <figure><img src="img/17-dark.png" alt="The dashboard in dark mode" loading="lazy"><figcaption>Dark mode.</figcaption></figure>
+    <figure class="phone"><img src="img/18-phone.png" alt="The dashboard on a phone-width screen" loading="lazy"><figcaption>Phone width.</figcaption></figure>
+  </div>
+
+  <h2 id="how">How it works</h2>
+  <pre><code>Camera  ──POST counts (XML)──────────►  /sensor-data ─┐
+        ──POST positions (Track Data)►  /track-data  ─┤  Node.js + Express
+                                                      │        │
+Browser ◄── dashboard page, /api/dashboard,           │        ▼
+            /api/walks, /api/cameras  ◄───────────────┘   SQLite file (data.db)</code></pre>
+
+  <table>
+    <tr><th>Part</th><th>What it does</th></tr>
+    <tr><td>Counts</td><td>The camera sends running totals. The server stores the change since the previous report. If a total goes down, it treats that as a camera counter reset. A late copy of an old report is ignored.</td></tr>
+    <tr><td>Hourly totals</td><td>Each report is also added to a per-hour total. History charts read these, so the dashboard stays fast however long it runs. In a test, a year of busy data refreshed in about 0.04 seconds instead of 5.</td></tr>
+    <tr><td>Today's figures</td><td>Occupancy, average and peak are worked out from the individual reports for the chosen day only.</td></tr>
+    <tr><td>Walks</td><td>Track Data uploads are decoded, grouped into one walk per person, and saved. Data the camera sends twice is not saved twice. Walks older than 30 days are deleted.</td></tr>
+    <tr><td>Unregistered cameras</td><td>Their data is acknowledged but not stored, and they are listed for approval.</td></tr>
+    <tr><td>Sample mode</td><td><code>npm run sample</code> fills a temporary database with simulated data. Nothing sent by a real camera is saved in this mode, and the real <code>data.db</code> is untouched.</td></tr>
+  </table>
+
+  <h2 id="setup">Setup</h2>
+  <h3>Run the server</h3>
+  <pre><code>npm install
+npm start</code></pre>
+  <p>Then open <code>http://localhost:5000</code>. Node.js 22.13 or newer is needed.</p>
+
+  <h3>Camera settings (Data Delivery pages)</h3>
+  <table>
+    <tr><th>Page</th><th>Setting</th></tr>
+    <tr><td>Real Time</td><td>On. Host: the server's address. Port <code>5000</code>. Destination URL <code>/sensor-data</code> (with the leading slash). HTTP. Every 1000 ms. Skip Inactivity on.</td></tr>
+    <tr><td>Track Data</td><td>On. Same host and port. Destination URL <code>/track-data</code>. HTTP. Frequency 60 seconds (the map then runs up to a minute behind).</td></tr>
+    <tr><td>Date &amp; Time</td><td>Time sync working, so reports carry correct timestamps.</td></tr>
+  </table>
+
+  <h2 id="limits">Limits and next steps</h2>
+  <h3>Checked so far</h3>
+  <ul>
+    <li>Counting logic, including resets, repeated reports, several cameras per site and moving old history to a newly registered camera.</li>
+    <li>The dashboard against old and new code on 48 combinations of site, camera and date, with identical results.</li>
+    <li>Track Data decoding against real uploads from the camera, and no double-saving when data is sent again.</li>
+    <li>One real camera registered, sending counts and Track Data to a running server.</li>
+  </ul>
+
+  <h3>Not yet done</h3>
+  <table>
+    <tr><th>Item</th><th>Why it matters</th></tr>
+    <tr><td>Login and HTTPS</td><td>Anyone who can reach the server can see the dashboard and edit cameras, and uploads are plain HTTP. Needed before it goes online.</td></tr>
+    <tr><td>Hosting</td><td>It runs on one laptop. Cameras at other sites need an always-on server they can reach.</td></tr>
+    <tr><td>Test with 20 cameras</td><td>Expected to be fine for receiving data (about 4 requests a second and 12 GB a month at 5-second Track Data uploads, less at 60 seconds), but not tried.</td></tr>
+    <tr><td>Accuracy check</td><td>Counts haven't been compared with a manual tally on a busy doorway.</td></tr>
+    <tr><td>Map orientation</td><td>Confirm the map runs the same way people walk, by walking one known direction under the camera.</td></tr>
+    <tr><td>Data cleanup and backup</td><td>Individual count reports are kept indefinitely and <code>data.db</code> isn't backed up.</td></tr>
+    <tr><td>Time zones</td><td>"Today" follows the server's clock, not each camera's time zone.</td></tr>
+    <tr><td>Camera's own traffic image</td><td>Not used. It can only be fetched from the camera's network, so the map is drawn from Track Data instead.</td></tr>
+  </table>
+
+  <h3>Not available from this camera's data</h3>
+  <p>Sales or conversion, staff levels, demographics, and the time a visitor spends in the whole store. The camera sees only the area beneath it.</p>
+
+</div>
+</body>
+</html>
