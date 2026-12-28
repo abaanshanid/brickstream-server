@@ -411,7 +411,88 @@ function openStore(file) {
     };
   }
 
-  return { db, record, saveWalks, walks, sensorReport, saveCamera, removeCamera, cameras, dashboard };
+  // The first day of the day, week, month or year that `date` falls in, moved
+  // `step` periods forwards or backwards.
+  function periodStart(period, date, step) {
+    if (period === "day") return addDays(date, step);
+    if (period === "week") return addDays(date, 7 * step - weekday(date));
+    const d = parseDate(period === "month" ? `${date.slice(0, 7)}-01` : `${date.slice(0, 4)}-01-01`);
+    if (period === "month") d.setUTCMonth(d.getUTCMonth() + step);
+    else d.setUTCFullYear(d.getUTCFullYear() + step);
+    return d.toISOString().slice(0, 10);
+  }
+
+  // Every site side by side, each compared with the period before it.
+  // A single day is compared with the same weekday a week earlier.
+  function scorecard({ period = "day", date, now = new Date() }) {
+    const day = date || toDate(now);
+    const nowStamp = toStamp(now);
+    const from = periodStart(period, day, 0);
+    const end = periodStart(period, day, 1); // the first day after the period
+    const before = period === "day" ? addDays(day, -7) : periodStart(period, day, -1);
+    const beforeEnd = period === "day" ? addDays(before, 1) : from;
+
+    // A period still running is compared only up to the same point in the last one.
+    let cut = null;
+    if (nowStamp >= from && nowStamp < end) {
+      const time = nowStamp.slice(10);
+      if (period === "day") cut = before + time;
+      else if (period === "week") cut = addDays(nowStamp.slice(0, 10), -7) + time;
+      else if (period === "month") cut = before.slice(0, 7) + nowStamp.slice(7);
+      else cut = before.slice(0, 4) + nowStamp.slice(4);
+    }
+
+    const hourSum = db.prepare(`SELECT SUM(entered) AS entered, SUM(exited) AS visitors,
+      COUNT(*) AS hours FROM hourly WHERE sensor = ? AND hour >= ? AND hour < ?`);
+    const partHour = db.prepare(
+      "SELECT SUM(exited) AS visitors FROM reports WHERE sensor = ? AND ts >= ? AND ts <= ?");
+    const latest = db.prepare("SELECT MAX(ts) AS ts FROM reports WHERE sensor = ?");
+
+    const registered = cameras().cameras;
+    const stores = [...new Set(registered.map((c) => c.site))].map((site) => {
+      const row = { site, visitors: 0, entries: 0, previous: null, lastReport: null };
+      for (const { mac } of registered.filter((c) => c.site === site)) {
+        const current = hourSum.get(mac, from, end);
+        row.visitors += current.visitors ?? 0;
+        row.entries += current.entered ?? 0;
+
+        const earlier = hourSum.get(mac, before, beforeEnd);
+        if (earlier.hours) {
+          let visitors = earlier.visitors;
+          if (cut) {
+            const hour = cut.slice(0, 13); // whole hours, then the part hour
+            visitors = (hourSum.get(mac, before, hour).visitors ?? 0)
+              + (partHour.get(mac, hour, cut).visitors ?? 0);
+          }
+          row.previous = (row.previous ?? 0) + visitors;
+        }
+
+        const seen = latest.get(mac).ts;
+        if (seen && (!row.lastReport || seen > row.lastReport)) row.lastReport = seen;
+      }
+      return row;
+    });
+
+    const sum = (key) => stores.reduce((total, s) => total + (s[key] ?? 0), 0);
+    // A total is only comparable if every store that counted now counted before.
+    const comparable = stores.some((s) => s.previous !== null)
+      && stores.every((s) => s.previous !== null || s.visitors === 0);
+
+    return {
+      period,
+      date: day,
+      from,
+      to: addDays(end, -1),
+      partial: cut !== null,
+      pendingCount: cameras().pending.length,
+      stores,
+      visitors: sum("visitors"),
+      entries: sum("entries"),
+      previous: comparable ? sum("previous") : null,
+    };
+  }
+
+  return { db, record, saveWalks, walks, sensorReport, saveCamera, removeCamera, cameras, dashboard, scorecard };
 }
 
 // Invented traffic for trying the dashboard out. Only used with --sample.

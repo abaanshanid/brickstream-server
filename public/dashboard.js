@@ -68,7 +68,8 @@ function barChart(container, items, every = 1) {
   chart.append(axis, plot);
 
   const details = el("details");
-  details.open = Boolean(wasOpen);
+  // The hourly figures are shown under the trend chart without being asked for.
+  details.open = wasOpen ?? container.id === "trend";
   const table = el("table");
   for (const item of items) {
     const row = el("tr");
@@ -186,12 +187,18 @@ function render() {
 
   const when = data.isToday ? "by this time " : "";
   const compare = $("compare");
+  const line = (before, name) => {
+    const change = before === null ? 0 : day.exited - before;
+    const tone = change > 0 ? "up" : change < 0 ? "down" : "";
+    return el("div", tone, describeChange(day.exited, before, name));
+  };
   compare.replaceChildren(
-    el("div", "", describeChange(day.exited, data.previousDay, `${when}the day before`)),
-    el("div", "", describeChange(day.exited, data.previousWeek, `${when}a week before`)),
+    line(data.previousDay, `${when}the day before`),
+    line(data.previousWeek, `${when}a week before`),
   );
 
   renderScope();
+  $("title").textContent = `Performance Scorecard - ${data.site}`;
   $("partial").hidden = !data.partial;
   for (const node of document.querySelectorAll(".occupancy")) node.hidden = data.partial;
   $("pending").hidden = data.pendingCount === 0;
@@ -223,7 +230,13 @@ function render() {
 // Leaving the date on today keeps the page following today past midnight.
 let pickedDate = "";
 let latestRequest = 0;
-let scope = localStorage.getItem("scope") || "";
+// The scorecard links here with the store, and the date if it isn't today.
+const opened = new URLSearchParams(location.search);
+let scope = opened.has("site") ? `site:${opened.get("site")}` : localStorage.getItem("scope") || "";
+if (opened.get("date")) {
+  pickedDate = opened.get("date");
+  $("date").value = pickedDate;
+}
 
 async function load() {
   const request = ++latestRequest;

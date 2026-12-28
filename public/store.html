@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Footfall dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="side">
+    <p class="brand">Footfall</p>
+    <a href="/" aria-current="page">Performance Scorecard</a>
+    <a href="cameras.html">Manage cameras</a>
+  </nav>
+
+  <div class="content">
+  <header>
+    <p class="crumbs"><a href="/">All stores</a></p>
+    <h1 id="title">Performance Scorecard</h1>
+  </header>
+  <div class="filterbar">
+    <div class="filters">
+      <label>Date <input type="date" id="date"></label>
+      <label>Show <select id="scope"></select></label>
+    </div>
+  </div>
+
+  <p id="banner" class="banner" hidden>Sample data: simulated numbers in the same format as your camera's input.</p>
+  <p id="pending" class="banner" hidden><a href="cameras.html"></a></p>
+  <p id="partial" class="banner" hidden>This is one entrance of several, so occupancy and busyness are only shown for the whole site.</p>
+  <p id="status" class="muted" role="status">Loading…</p>
+
+  <section id="empty" class="card empty" hidden>
+    <h2>Add your first camera</h2>
+    <p id="empty-text" class="muted"></p>
+    <p><a class="button" href="cameras.html">Add a camera</a></p>
+  </section>
+
+  <main hidden>
+    <section class="tiles">
+      <div class="card tile"><h2>Visitors</h2><strong id="exited">–</strong><span id="compare" class="muted"></span></div>
+      <div class="card tile"><h2>Entries</h2><strong id="entered">–</strong></div>
+      <div class="card tile occupancy"><h2 id="inside-title">Inside now</h2><strong id="inside">–</strong><span class="muted">estimate</span></div>
+      <div class="card tile occupancy"><h2>Average occupancy</h2><strong id="average">–</strong><span class="muted">estimate</span></div>
+      <div class="card tile occupancy"><h2>Peak occupancy</h2><strong id="peak">–</strong><span class="muted">estimate</span></div>
+    </section>
+
+    <section class="card occupancy">
+      <h2>Busyness</h2>
+      <p><strong id="busy-label">–</strong> <span id="busy-detail" class="muted"></span></p>
+      <div class="meter"><div id="busy-fill"></div></div>
+      <p class="muted">Not busy below 33% of capacity, a little busy below 66%, very busy from 66%.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Visitors over time</h2>
+        <div class="tabs" id="tabs">
+          <button data-view="hour" aria-pressed="true">Hour</button>
+          <button data-view="day" aria-pressed="false">Day</button>
+          <button data-view="week" aria-pressed="false">Week</button>
+          <button data-view="month" aria-pressed="false">Month</button>
+        </div>
+      </div>
+      <p class="muted" id="trend-note"></p>
+      <div id="trend"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Movement under the camera</h2>
+        <div class="filters">
+          <label id="map-camera-label">Camera <select id="map-camera"></select></label>
+          <div class="tabs" id="map-tabs">
+            <button data-map="heat" aria-pressed="true">Heat map</button>
+            <button data-map="paths" aria-pressed="false">Paths</button>
+            <button data-map="direction" aria-pressed="false">Direction</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted" id="map-note"></p>
+      <canvas id="map" width="840" height="520" role="img"></canvas>
+    </section>
+
+    <div class="pair">
+      <section class="card">
+        <h2>Busiest hours</h2>
+        <p class="muted" id="hours-note"></p>
+        <div id="hours"></div>
+      </section>
+      <section class="card">
+        <h2>Busiest days</h2>
+        <p class="muted" id="weekdays-note"></p>
+        <div id="weekdays"></div>
+      </section>
+    </div>
+  </main>
+
+  </div>
+
+  <div id="tooltip" role="tooltip" hidden></div>
+  <script src="map.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

@@ -126,6 +126,21 @@ app.get("/api/dashboard", (req, res) => {
   });
 });
 
+app.get("/api/scorecard", (req, res) => {
+  const date = String(req.query.date || "");
+  const period = String(req.query.period || "");
+
+  res.set("Cache-Control", "no-store");
+  res.json({
+    sample: SAMPLE,
+    ...store.scorecard({
+      period: ["day", "week", "month", "year"].includes(period) ? period : "day",
+      date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+      now: SAMPLE ? sampleNow() : new Date(),
+    }),
+  });
+});
+
 app.get("/api/cameras", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ sample: SAMPLE, ...store.cameras() });
