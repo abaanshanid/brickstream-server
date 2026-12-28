@@ -116,6 +116,22 @@ function renderTrend() {
   barChart($("trend"), trendItems(), view === "month" ? 1 : view === "hour" ? 3 : 2);
 }
 
+// Today it shows who is inside; a finished day shows its busiest hour instead.
+function renderInsideTile() {
+  const { day, isToday, partial } = data;
+  const counts = day.hours.map((h) => h.exited);
+  const most = Math.max(...counts);
+  const hour = counts.indexOf(most);
+
+  $("inside-title").textContent = isToday ? "Inside now" : "Busiest hour";
+  $("inside").textContent = isToday ? day.inside : most ? hourLabel(hour) : "–";
+  $("inside-note").textContent = isToday
+    ? "estimate"
+    : most ? `${most} visitors until ${hourLabel((hour + 1) % 24)}` : "no visitors";
+  // Unlike occupancy, one entrance can still have a busiest hour.
+  $("inside-tile").hidden = partial && isToday;
+}
+
 function renderBusyness() {
   const capacity = data.capacity || 1;
   const people = data.isToday ? data.day.inside : data.day.peak;
@@ -180,8 +196,6 @@ function render() {
 
   $("entered").textContent = day.entered.toLocaleString();
   $("exited").textContent = day.exited.toLocaleString();
-  $("inside-title").textContent = data.isToday ? "Inside now" : "Inside at day end";
-  $("inside").textContent = day.inside;
   $("average").textContent = round(day.average);
   $("peak").textContent = day.peak;
 
@@ -201,6 +215,7 @@ function render() {
   $("title").textContent = `Performance Scorecard - ${data.site}`;
   $("partial").hidden = !data.partial;
   for (const node of document.querySelectorAll(".occupancy")) node.hidden = data.partial;
+  renderInsideTile();
   $("pending").hidden = data.pendingCount === 0;
   $("pending").firstChild.textContent =
     `${data.pendingCount} camera(s) waiting for approval. Their counts are not being saved.`;
