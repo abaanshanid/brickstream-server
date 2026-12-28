@@ -104,6 +104,11 @@ main { display: grid; gap: 12px; margin-top: 12px; }
 .bar { width: 100%; max-width: 32px; background: var(--series); border-radius: 2px 2px 0 0; }
 .labels { display: flex; gap: 2px; color: var(--muted); font-size: 11px; margin-top: 4px; }
 .labels span { flex: 1; min-width: 0; white-space: nowrap; display: flex; justify-content: center; }
+/* All 24 hours are labelled; a narrow chart keeps every third so they stay readable. */
+.plot { container-type: inline-size; }
+@container (max-width: 420px) {
+  .hourly span:not(:nth-child(3n + 1)) { visibility: hidden; }
+}
 
 details { margin-top: 8px; color: var(--muted); }
 table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }

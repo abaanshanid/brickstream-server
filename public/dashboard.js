@@ -44,7 +44,7 @@ function barChart(container, items, every = 1) {
   axis.append(el("span", "", max.toLocaleString()), el("span", "", "0"));
 
   const bars = el("div", "bars");
-  const labels = el("div", "labels");
+  const labels = el("div", items.length === 24 ? "labels hourly" : "labels");
 
   items.forEach((item, i) => {
     const slot = el("div", "slot");
@@ -113,7 +113,7 @@ function renderTrend() {
     week: "Last 12 weeks, starting Sunday",
     month: "Last 12 months",
   }[view];
-  barChart($("trend"), trendItems(), view === "month" ? 1 : view === "hour" ? 3 : 2);
+  barChart($("trend"), trendItems(), view === "month" || view === "hour" ? 1 : 2);
 }
 
 // Today it shows who is inside; a finished day shows its busiest hour instead.
@@ -233,7 +233,7 @@ function render() {
     title: hourLabel(i),
     value: v,
     text: `${round(v)} visitors`,
-  })), 3);
+  })));
   barChart($("weekdays"), data.busiestWeekdays.map((v, i) => ({
     label: WEEKDAYS[i],
     title: WEEKDAYS[i],
