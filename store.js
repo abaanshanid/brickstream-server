@@ -314,39 +314,40 @@ function openStore(file) {
                 WHERE sensor IN (${list}) AND ts >= ? AND ts < ? ORDER BY ts, id`)
       .all(...macs, day, addDays(day, 1));
     const hours = db
-      .prepare(`SELECT hour, SUM(entered) AS entered FROM hourly
+      .prepare(`SELECT hour, SUM(exited) AS visitors FROM hourly
                 WHERE sensor IN (${list}) GROUP BY hour`)
       .all(...macs);
     const latest = db.prepare("SELECT MAX(ts) AS ts FROM reports WHERE sensor = ?");
     const lastSeen = macs.map((mac) => latest.get(mac).ts).filter(Boolean).sort().at(-1);
 
-    const totals = new Map(); // date -> entries
-    for (const { hour, entered } of hours) {
+    // A visitor is counted when they leave (an exit), as Shopper Value does.
+    const totals = new Map(); // date -> visitors
+    for (const { hour, visitors } of hours) {
       const key = hour.slice(0, 10);
-      totals.set(key, (totals.get(key) ?? 0) + entered);
+      totals.set(key, (totals.get(key) ?? 0) + visitors);
     }
 
     // Compare like with like: for today, only count up to the current time.
-    const enteredBetween = db.prepare(`SELECT SUM(entered) AS n FROM reports
+    const visitorsBetween = db.prepare(`SELECT SUM(exited) AS n FROM reports
       WHERE sensor IN (${list}) AND ts >= ? AND ts <= ?`);
     const compare = (daysBack) => {
       const other = addDays(day, -daysBack);
       if (!totals.has(other)) return null;
       if (!isToday) return totals.get(other);
-      return enteredBetween.get(...macs, other, `${other}T${nowStamp.slice(11)}`).n ?? 0;
+      return visitorsBetween.get(...macs, other, `${other}T${nowStamp.slice(11)}`).n ?? 0;
     };
 
-    // Entries for each period; `days` is how many of its days have any data.
+    // Visitors for each period; `days` is how many of its days have any data.
     const bucket = (label, from, to) => {
-      let entered = 0;
+      let visitors = 0;
       let days = 0;
       for (const [key, total] of totals) {
         if (key >= from && key <= to) {
-          entered += total;
+          visitors += total;
           days += 1;
         }
       }
-      return { label, entered, days };
+      return { label, visitors, days };
     };
 
     const daily = [];
@@ -375,7 +376,7 @@ function openStore(file) {
     const hourSums = Array(24).fill(0);
     const weekdaySums = Array(7).fill(0);
     const weekdayDays = Array(7).fill(0);
-    for (const { hour, entered } of hours) hourSums[Number(hour.slice(11, 13))] += entered;
+    for (const { hour, visitors } of hours) hourSums[Number(hour.slice(11, 13))] += visitors;
     for (const [key, total] of totals) {
       weekdaySums[weekday(key)] += total;
       weekdayDays[weekday(key)] += 1;

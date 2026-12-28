@@ -85,8 +85,8 @@ function trendItems() {
     return data.day.hours.map((h, i) => ({
       label: String(i).padStart(2, "0"),
       title: hourLabel(i),
-      value: h.entered,
-      text: `${h.entered} in, ${h.exited} out`,
+      value: h.exited,
+      text: `${h.exited} visitors`,
     }));
   }
 
@@ -99,8 +99,8 @@ function trendItems() {
     return {
       label,
       title,
-      value: b.entered,
-      text: b.days ? `${b.entered.toLocaleString()} entries` : "no data",
+      value: b.visitors,
+      text: b.days ? `${b.visitors.toLocaleString()} visitors` : "no data",
     };
   });
 }
@@ -187,8 +187,8 @@ function render() {
   const when = data.isToday ? "by this time " : "";
   const compare = $("compare");
   compare.replaceChildren(
-    el("div", "", describeChange(day.entered, data.previousDay, `${when}the day before`)),
-    el("div", "", describeChange(day.entered, data.previousWeek, `${when}a week before`)),
+    el("div", "", describeChange(day.exited, data.previousDay, `${when}the day before`)),
+    el("div", "", describeChange(day.exited, data.previousWeek, `${when}a week before`)),
   );
 
   renderScope();
@@ -203,20 +203,20 @@ function render() {
   renderTrend();
   updateMap(data);
 
-  const note = `Average entries over ${data.daysOfData} day(s) with data`;
+  const note = `Average visitors over ${data.daysOfData} day(s) with data`;
   $("hours-note").textContent = note;
   $("weekdays-note").textContent = note;
   barChart($("hours"), data.busiestHours.map((v, i) => ({
     label: String(i).padStart(2, "0"),
     title: hourLabel(i),
     value: v,
-    text: `${round(v)} entries`,
+    text: `${round(v)} visitors`,
   })), 3);
   barChart($("weekdays"), data.busiestWeekdays.map((v, i) => ({
     label: WEEKDAYS[i],
     title: WEEKDAYS[i],
     value: v,
-    text: `${round(v)} entries`,
+    text: `${round(v)} visitors`,
   })));
 }
 
