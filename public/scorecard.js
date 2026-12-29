@@ -28,10 +28,33 @@ function storeLink(site) {
   return `store.html?${query}`;
 }
 
-function renderRows() {
+function matchingStores() {
   const wanted = $("search").value.trim().toLowerCase();
-  const rows = data.stores
-    .filter((s) => s.site.toLowerCase().includes(wanted))
+  return data.stores.filter((s) => s.site.toLowerCase().includes(wanted));
+}
+
+// The table as it is on screen, with a total when no store is filtered out.
+function exportStores() {
+  const percent = (now, before) =>
+    before ? Math.round(((now - before) / before) * 10000) / 100 : null;
+  const row = (name, s, updated) =>
+    [name, s.visitors, updated, s.previous, percent(s.visitors, s.previous), s.entries];
+
+  const stores = matchingStores();
+  const rows = [
+    ["STORES", "VISITORS", "Traffic Updated", BEFORE[data.period].toUpperCase(), "CHANGE %", "ENTRIES"],
+    ...stores.map((s) => row(s.site, s, s.lastReport?.replace("T", " ") ?? "No data yet")),
+  ];
+  const total = stores.length === data.stores.length;
+  if (total) rows.push(row("Total", data, "N/A"));
+
+  const dates = data.from === data.to ? data.from : `${data.from} to ${data.to}`;
+  downloadExcel(`${data.sample ? "Sample " : ""}All stores ${dates}.xlsx`,
+    [{ name: "Stores", rows, total }]);
+}
+
+function renderRows() {
+  const rows = matchingStores()
     .map((s) => {
       const link = document.createElement("a");
       link.href = storeLink(s.site);
@@ -114,6 +137,7 @@ $("date").addEventListener("change", () => {
   pickedDate = $("date").value;
   load();
 });
+$("export").addEventListener("click", () => data && exportStores());
 $("search").addEventListener("input", () => data && renderRows());
 
 load();

@@ -149,6 +149,7 @@ a.button:hover { background: #466bd0; }
 .tabs.wide button { flex: 1; min-width: 0; padding: 14px; }
 #search, .when input { width: 100%; padding: 10px 14px; }
 .when span { display: block; }
+main > #export { display: block; margin: 8px 0 0 auto; }
 table.stores { width: 100%; margin: 0; }
 .stores td, .stores th { white-space: nowrap; }
 

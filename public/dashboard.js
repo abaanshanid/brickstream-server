@@ -68,8 +68,7 @@ function barChart(container, items, every = 1) {
   chart.append(axis, plot);
 
   const details = el("details");
-  // The hourly figures are shown under the trend chart without being asked for.
-  details.open = wasOpen ?? container.id === "trend";
+  details.open = wasOpen ?? false;
   const table = el("table");
   for (const item of items) {
     const row = el("tr");
@@ -182,6 +181,7 @@ function render() {
   document.querySelector("main").hidden = empty;
   for (const id of ["date", "scope"]) $(id).closest("label").hidden = empty;
   $("status").hidden = empty;
+  $("export").hidden = empty;
   if (empty) {
     $("pending").hidden = true;
     $("partial").hidden = true;
@@ -242,6 +242,52 @@ function render() {
   })));
 }
 
+// "09 AM - 10 AM", the way Shopper Value writes an hour.
+function hourRange(h) {
+  const name = (n) => `${String(n % 12 || 12).padStart(2, "0")} ${n % 24 < 12 ? "AM" : "PM"}`;
+  return `${name(h)} - ${name(h + 1)}`;
+}
+
+// Everything on the page as figures, one sheet for each way of looking at it.
+function exportStore() {
+  const { day } = data;
+  const camera = data.cameras.find((c) => c.mac === data.camera);
+  // As in Shopper Value: only the hours with counts, the latest first.
+  const hours = day.hours
+    .map((h, i) => [hourRange(i), h.exited, h.entered])
+    .filter(([, visitors, entries]) => visitors || entries)
+    .reverse();
+  const summary = [
+    ["ITEM", "VALUE"],
+    ["Store", data.site],
+    ...(camera ? [["Camera", camera.name]] : []),
+    ["Date", data.date],
+    ["Visitors", day.exited],
+    ["Entries", day.entered],
+    // One entrance of several cannot say how many people are inside.
+    ...(data.partial ? [] : [
+      ["Average occupancy (estimate)", Math.round(day.average * 10) / 10],
+      ["Peak occupancy (estimate)", day.peak],
+    ]),
+  ];
+  const periods = (name, heading, buckets) => ({
+    name,
+    rows: [[heading, "VISITORS"], ...buckets.map((b) => [b.label, b.days ? b.visitors : null])],
+  });
+
+  downloadExcel(`${data.sample ? "Sample " : ""}${camera ? camera.name : data.site} ${data.date}.xlsx`, [
+    {
+      name: "By hour",
+      rows: [["HOUR", "VISITORS", "ENTRIES"], ...hours, ["Total", day.exited, day.entered]],
+      total: true,
+    },
+    { name: "Summary", rows: summary },
+    periods("By day", "DATE", data.daily),
+    periods("By week", "WEEK STARTING", data.weekly),
+    periods("By month", "MONTH", data.monthly),
+  ]);
+}
+
 // Leaving the date on today keeps the page following today past midnight.
 let pickedDate = "";
 let latestRequest = 0;
@@ -286,6 +332,7 @@ $("scope").addEventListener("change", () => {
   load();
 });
 
+$("export").addEventListener("click", () => data && exportStore());
 $("tabs").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
