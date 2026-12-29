@@ -35,8 +35,10 @@ body {
 .content > p, .content > .empty, main { margin-left: 16px; margin-right: 16px; }
 
 header { padding: 16px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
-.filterbar { padding: 8px 20px; background: #fafafa; border-bottom: 1px solid var(--border); }
-.filterbar .filters { justify-content: flex-end; }
+.filterbar { padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.filterbar .filters { justify-content: flex-start; align-items: flex-end; gap: 16px; }
+.filterbar label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+.filterbar input, .filterbar select { min-width: 220px; height: 46px; font-size: 17px; font-weight: 500; text-transform: none; border: 2px solid var(--series); border-radius: 6px; }
 .filterbar:not(:has(label:not([hidden]))) { display: none; }
 
 h1 { font-size: 22px; font-weight: 500; margin: 0; }
@@ -149,6 +151,9 @@ a.button:hover { background: #466bd0; }
 .tabs.wide button { flex: 1; min-width: 0; padding: 14px; }
 #search, .when input { width: 100%; padding: 10px 14px; }
 .when span { display: block; }
+#export { height: 46px; padding: 0 24px; font-size: 16px; font-weight: 600; background: var(--series); border-color: var(--series); border-radius: 6px; color: #fff; }
+#export:hover { background: #466bd0; }
+.filterbar #export { margin-left: auto; }
 main > #export { display: block; margin: 8px 0 0 auto; }
 table.stores { width: 100%; margin: 0; }
 .stores td, .stores th { white-space: nowrap; }
@@ -161,4 +166,5 @@ table.stores { width: 100%; margin: 0; }
   .side a { padding: 10px 16px; }
   .content > p, .content > .empty, main { margin-left: 10px; margin-right: 10px; }
   .pair { grid-template-columns: 1fr; }
+  .filterbar label, .filterbar input, .filterbar select, .filterbar #export { width: 100%; min-width: 0; }
 }
